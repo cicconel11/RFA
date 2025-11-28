@@ -1,12 +1,26 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import type { TargetPersona } from "@/lib/prompts";
 
 type Lead = {
   companyName: string;
   contactName: string;
   contactTitle: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  optOutRisk?: number | null;
   justification: string;
+};
+
+const emptyPersona: TargetPersona = {
+  industries: [],
+  min_employee_count: null,
+  max_employee_count: null,
+  revenue_min: null,
+  revenue_max: null,
+  geos: [],
+  contact_titles: [],
 };
 
 const supportedCases = [
@@ -27,6 +41,9 @@ const supportedCases = [
 export default function Home() {
   const [caseName, setCaseName] = useState(supportedCases[0]?.value ?? "");
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [caseId, setCaseId] = useState<string | null>(null);
+  const [personaSummary, setPersonaSummary] = useState<string>("");
+  const [persona, setPersona] = useState<TargetPersona>(emptyPersona);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,6 +57,9 @@ export default function Home() {
     setError(null);
     setLoading(true);
     setLeads([]);
+    setCaseId(null);
+    setPersonaSummary("");
+    setPersona(emptyPersona);
 
     try {
       const response = await fetch("/api/leads/generate", {
@@ -52,6 +72,9 @@ export default function Home() {
       if (!response.ok) {
         setError(data?.error ?? "Failed to generate leads");
       } else {
+        setCaseId(data.caseId ?? null);
+        setPersonaSummary(data.personaSummary ?? "");
+        setPersona(data.persona ?? emptyPersona);
         setLeads(data.leads ?? []);
       }
     } catch (error) {
@@ -60,6 +83,11 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleExport = () => {
+    if (!caseId) return;
+    window.location.href = `/api/leads/export?classActionId=${caseId}`;
   };
 
   return (
@@ -131,6 +159,45 @@ export default function Home() {
             </div>
           )}
 
+          {(personaSummary || persona.contact_titles.length || persona.industries.length) && (
+            <div className="mt-5 grid gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    Who this case targets
+                  </p>
+                  <p className="text-sm text-slate-200">{personaSummary}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExport}
+                  disabled={!caseId || !leads.length}
+                  className="h-10 rounded-lg border border-emerald-200/70 bg-emerald-400/10 px-3 text-sm font-semibold text-emerald-50 transition hover:border-emerald-100 hover:bg-emerald-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Export CSV
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs text-slate-100">
+                {persona.industries.map((industry) => (
+                  <span
+                    key={industry}
+                    className="rounded-full border border-white/10 bg-white/10 px-3 py-1"
+                  >
+                    {industry}
+                  </span>
+                ))}
+                {persona.contact_titles.map((title) => (
+                  <span
+                    key={title}
+                    className="rounded-full border border-white/10 bg-white/10 px-3 py-1"
+                  >
+                    {title}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="mt-6">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">Leads</h2>
@@ -144,10 +211,13 @@ export default function Home() {
             </div>
 
             <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-white/5">
-              <div className="grid grid-cols-4 gap-4 border-b border-white/5 bg-white/10 px-4 py-3 text-sm font-semibold text-white">
+              <div className="grid grid-cols-7 gap-4 border-b border-white/5 bg-white/10 px-4 py-3 text-sm font-semibold text-white">
                 <span>Company</span>
                 <span>Contact</span>
                 <span>Title</span>
+                <span>Email</span>
+                <span>Phone</span>
+                <span>Risk</span>
                 <span>Justification</span>
               </div>
               <div className="divide-y divide-white/5">
@@ -163,23 +233,62 @@ export default function Home() {
                   </div>
                 )}
                 {!loading &&
-                  leads.map((lead, idx) => (
-                    <div
-                      key={`${lead.companyName}-${lead.contactName}-${idx}`}
-                      className="grid grid-cols-4 gap-4 px-4 py-3 text-sm text-slate-100"
-                    >
-                      <div className="font-semibold text-white">
-                        {lead.companyName}
+                  leads.map((lead, idx) => {
+                    const riskScore = lead.optOutRisk;
+                    const riskColor =
+                      riskScore === null
+                        ? "text-slate-400"
+                        : riskScore <= 2
+                          ? "text-emerald-300"
+                          : riskScore === 3
+                            ? "text-yellow-300"
+                            : "text-red-300";
+
+                    return (
+                      <div
+                        key={`${lead.companyName}-${lead.contactName}-${idx}`}
+                        className="grid grid-cols-7 gap-4 px-4 py-3 text-sm text-slate-100"
+                      >
+                        <div className="font-semibold text-white">
+                          {lead.companyName}
+                        </div>
+                        <div>{lead.contactName}</div>
+                        <div className="text-slate-200">
+                          {lead.contactTitle || "—"}
+                        </div>
+                        <div className="text-slate-200">
+                          {lead.contactEmail ? (
+                            <a
+                              href={`mailto:${lead.contactEmail}`}
+                              className="text-emerald-300 hover:text-emerald-200 hover:underline"
+                            >
+                              {lead.contactEmail}
+                            </a>
+                          ) : (
+                            "—"
+                          )}
+                        </div>
+                        <div className="text-slate-200">
+                          {lead.contactPhone ? (
+                            <a
+                              href={`tel:${lead.contactPhone}`}
+                              className="text-emerald-300 hover:text-emerald-200 hover:underline"
+                            >
+                              {lead.contactPhone}
+                            </a>
+                          ) : (
+                            "—"
+                          )}
+                        </div>
+                        <div className={`font-semibold ${riskColor}`}>
+                          {riskScore === null ? "—" : riskScore}
+                        </div>
+                        <div className="text-slate-100/90">
+                          {lead.justification}
+                        </div>
                       </div>
-                      <div>{lead.contactName}</div>
-                      <div className="text-slate-200">
-                        {lead.contactTitle || "—"}
-                      </div>
-                      <div className="text-slate-100/90">
-                        {lead.justification}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
               </div>
             </div>
           </div>
